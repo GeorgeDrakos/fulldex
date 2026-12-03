@@ -54,6 +54,7 @@
 #include "state_slots.h"
 #include "save_backups.h"
 #include "memory_link.h" // (here, outside any namespace: saves_page.h, inside one, includes it too)
+#include "gba_companion.h" // (here, outside any namespace: dex_page.h, inside one, uses it)
 #ifdef SSR_POKEMON_HUB
 #include "pokemon_hub.h"
 #include "companion_rom.h"

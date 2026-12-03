@@ -1,6 +1,10 @@
 # Changelog
 
 
+## Not released yet
+
+- **Hub, Combined Pokédex: Unbound and Radical Red count** (Unbound 2.1.1.1, Radical Red 4.1), read from their saves; the other ROM hacks are still left out. New Galar and Hisui rows (#810 to #905), each Pokémon a dot until there are icons for them.
+
 ## FullDex 1.8 (not released yet)
 
 - **Repel Prompt** (DS and GBA games; Settings > Display, on to start). When a Repel wears off and the Bag has another, FullDex Nav opens on its Repel app: A uses the strongest one, B closes it. In the GBA games the watch waits until you close the game's "REPEL's effect wore off..." text. Black 2 and White 2 already ask by themselves, so nothing changes there.

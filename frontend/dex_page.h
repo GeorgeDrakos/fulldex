@@ -3,8 +3,9 @@
 // put together. A Pokémon counts as caught if any of the saves has caught it, and as seen if any
 // has seen it. Its rows: the whole National Pokédex, then each region; beside the chosen one, its
 // Pokémon in Pokédex order (caught in full colour, seen dimmed, the rest faint) and the counts.
-// The saves are read with PKSM-Core (pokemon_hub.h); a ROM hack's is left out, as its Pokédex
-// may not be the original's. Included in launcher.h after the Hub's other pages.
+// The saves are read with PKSM-Core (pokemon_hub.h). A ROM hack's is left out, as its Pokédex
+// may not be the original's, unless FullDex knows where the hack keeps its flags (HackDex, below:
+// Unbound and Radical Red, from their .sav). Included in launcher.h after the Hub's other pages.
 
 #ifdef SSR_POKEMON_HUB
 #include <chrono>
@@ -19,6 +20,7 @@ inline const std::vector<DexRegion>& DexRegions()
         { "National", 1, 0 }, // (last: the highest any save knows)
         { "Kanto", 1, 151 }, { "Johto", 152, 251 }, { "Hoenn", 252, 386 }, { "Sinnoh", 387, 493 },
         { "Unova", 494, 649 }, { "Kalos", 650, 721 }, { "Alola", 722, 809 },
+        { "Galar", 810, 898 }, { "Hisui", 899, 905 },
     };
     return r;
 }
@@ -32,6 +34,93 @@ struct CombinedDex
     std::vector<std::string> skipped;  // and those left out (a hack, or a save that can't be read)
     uint32_t checkedAt = 0;
 };
+// A GBA hack's Pokédex from its .sav, when FullDex knows where the hack keeps it (Unbound, Radical Red:
+// the flags in SaveBlock1). The Companion reads the same flags from the running game; here, the save.
+namespace HackDex
+{
+// (A ROM's SHA-1, worked out once per path, size and time: Unbound is 32 MB.)
+inline std::string RomSha1(const std::string& path)
+{
+    static std::map<std::string, std::string> cache;
+    std::error_code ec;
+    const auto p = std::filesystem::u8path(path);
+    const auto size = std::filesystem::file_size(p, ec);
+    if (ec) return {};
+    const auto t = std::filesystem::last_write_time(p, ec);
+    const std::string key = path + "|" + std::to_string((unsigned long long)size) + "|" +
+                            (ec ? std::string("?") : std::to_string((long long)t.time_since_epoch().count()));
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    std::string hex;
+    if (FILE* f = fopen(path.c_str(), "rb"))
+    {
+        SHA1_CTX ctx; SHA1Init(&ctx);
+        std::vector<uint8_t> buf(1 << 20);
+        size_t got;
+        while ((got = fread(buf.data(), 1, buf.size(), f)) > 0) SHA1Update(&ctx, buf.data(), (uint32_t)got);
+        fclose(f);
+        unsigned char b[20]; SHA1Final(b, &ctx);
+        static const char digits[] = "0123456789abcdef";
+        for (unsigned char x : b) { hex += digits[x >> 4]; hex += digits[x & 15]; }
+    }
+    return cache.emplace(key, hex).first->second;
+}
+inline const ::GbaCompanion::Config* Layout(const std::string& rom)
+{
+    const std::string sha = RomSha1(rom);
+    if (sha.empty()) return nullptr;
+    for (const ::GbaCompanion::Config& c : ::GbaCompanion::Hacks())
+        if (c.dexInSb1 && c.dexBytes > 0 && c.sha1 && sha == c.sha1) return &c;
+    return nullptr;
+}
+// SaveBlock1's first 3968 bytes from the newer of the save's two slots. (A GBA save: two copies of 14
+// sectors of 4 KB, each ending in its section number at 0xFF4, its checksum at 0xFF6, 0x08012025 at
+// 0xFF8 and the save's counter at 0xFFC. A slot whose checksum is wrong was cut short: not used.)
+inline bool Section1(const std::vector<uint8_t>& sav, std::vector<uint8_t>& out)
+{
+    auto u16 = [&](size_t o) { return (uint32_t)(sav[o] | sav[o + 1] << 8); };
+    auto u32 = [&](size_t o) { return u16(o) | u16(o + 2) << 16; };
+    bool found = false;
+    uint32_t best = 0;
+    for (int s = 0; s < 28; s++)
+    {
+        const size_t at = (size_t)s * 0x1000;
+        if (at + 0x1000 > sav.size() || u32(at + 0xFF8) != 0x08012025u || u16(at + 0xFF4) != 1) continue;
+        uint32_t sum = 0;
+        for (size_t k = 0; k < 0xF80; k += 4) sum += u32(at + k);
+        if ((((sum >> 16) + sum) & 0xFFFF) != u16(at + 0xFF6)) continue;
+        const uint32_t counter = u32(at + 0xFFC);
+        if (!found || counter > best) { found = true; best = counter; out.assign(sav.begin() + at, sav.begin() + at + 0xF80); }
+    }
+    return found;
+}
+// Seen and caught by National Pokédex number, as the Companion reads them (bit n-1, the lowest first).
+inline bool Read(const std::string& rom, const std::string& save, std::vector<uint8_t>& seen, std::vector<uint8_t>& caught, int& max, int& any)
+{
+    const ::GbaCompanion::Config* c = Layout(rom);
+    if (!c) return false;
+    std::vector<uint8_t> sav;
+    if (FILE* f = fopen(save.c_str(), "rb"))
+    {
+        uint8_t buf[4096]; size_t got;
+        while ((got = fread(buf, 1, sizeof buf, f)) > 0) sav.insert(sav.end(), buf, buf + got);
+        fclose(f);
+    }
+    std::vector<uint8_t> s1;
+    if (!Section1(sav, s1)) return false;
+    if ((size_t)std::max(c->dexSeenOff, c->dexCaughtOff) + c->dexBytes > s1.size()) return false; // (past section 1: not read here)
+    max = std::min({ c->national, c->dexBytes * 8, 1025, (int)seen.size() - 1 });
+    any = 0;
+    for (int n = 1; n <= max; n++)
+    {
+        const bool got = s1[c->dexCaughtOff + (n - 1) / 8] >> ((n - 1) % 8) & 1;
+        const bool saw = s1[c->dexSeenOff + (n - 1) / 8] >> ((n - 1) % 8) & 1;
+        if (got) { caught[n] = 1; seen[n] = 1; any++; }
+        else if (saw) { seen[n] = 1; any++; }
+    }
+    return true;
+}
+}
 inline CombinedDex& DexNow()
 {
     static CombinedDex d;
@@ -56,10 +145,25 @@ inline CombinedDex& DexNow()
     d.caught.assign(1024, 0);
     d.games.clear();
     d.skipped.clear();
+    const std::vector<HubGame> hubGames = HubGames(); // (a hack's ROM, for its SHA-1)
     for (const MoverGame& g : gs)
     {
         const std::string name = g.name.substr(0, g.name.find("  \xC2\xB7  "));
-        if (g.hack) { d.skipped.push_back(name + " (a ROM hack)"); continue; }
+        if (g.hack)
+        {
+            std::string rom;
+            for (const HubGame& h : hubGames) if (h.path == g.path && h.g && h.g->platform == GBA) rom = h.g->rom;
+            int max = 0, any = 0;
+            if (!rom.empty() && HackDex::Read(rom, g.path, d.seen, d.caught, max, any))
+            {
+                d.maxSpecies = std::max(d.maxSpecies, max);
+                d.games.push_back(name);
+                fprintf(stderr, "[dex] %s (a ROM hack): %d of %d in its Pokedex\n", name.c_str(), any, max);
+                continue;
+            }
+            d.skipped.push_back(name + " (a ROM hack)");
+            continue;
+        }
         std::string err;
         std::unique_ptr<PokemonHub::Save> s = PokemonHub::Save::Open(g.path, err, false);
         if (!s) { d.skipped.push_back(name); continue; }
