@@ -74,7 +74,7 @@ inline const ::GbaCompanion::Config* Layout(const std::string& rom)
     return nullptr;
 }
 // SaveBlock1's first 3968 bytes from the newer of the save's two slots. (A GBA save: two copies of 14
-// sectors of 4 KB, each ending in its section number at 0xFF4, its checksum at 0xFF6, 0x08012025 at
+// sectors of 4 KB, each ending in its section number at 0xFF4, its checksum at 0xFF6, a signature at
 // 0xFF8 and the save's counter at 0xFFC. A slot whose checksum is wrong was cut short: not used.)
 inline bool Section1(const std::vector<uint8_t>& sav, std::vector<uint8_t>& out)
 {
@@ -85,10 +85,12 @@ inline bool Section1(const std::vector<uint8_t>& sav, std::vector<uint8_t>& out)
     for (int s = 0; s < 28; s++)
     {
         const size_t at = (size_t)s * 0x1000;
-        if (at + 0x1000 > sav.size() || u32(at + 0xFF8) != 0x08012025u || u16(at + 0xFF4) != 1) continue;
-        uint32_t sum = 0;
-        for (size_t k = 0; k < 0xF80; k += 4) sum += u32(at + k);
-        if ((((sum >> 16) + sum) & 0xFFFF) != u16(at + 0xFF6)) continue;
+        // (FireRed's signature, or the Complete FireRed Upgrade's (Unbound, Radical Red), which also fills more of
+        // each sector: its checksum covers 0xFF0 bytes, FireRed's 0xF80.)
+        const uint32_t sig = at + 0x1000 <= sav.size() ? u32(at + 0xFF8) : 0;
+        if ((sig != 0x08012025u && sig != 0x01121999u) || u16(at + 0xFF4) != 1) continue;
+        auto sumOf = [&](size_t len) { uint32_t s = 0; for (size_t k = 0; k < len; k += 4) s += u32(at + k); return ((s >> 16) + s) & 0xFFFF; };
+        if (sumOf(0xF80) != u16(at + 0xFF6) && sumOf(0xFF0) != u16(at + 0xFF6)) continue;
         const uint32_t counter = u32(at + 0xFFC);
         if (!found || counter > best) { found = true; best = counter; out.assign(sav.begin() + at, sav.begin() + at + 0xF80); }
     }
