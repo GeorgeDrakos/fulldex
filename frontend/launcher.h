@@ -5165,7 +5165,10 @@ inline int PageRowAt(int x, int y)
         const int k = (r + f.rScroll) * t.cols + col;
         return k < LauncherRows() ? k : -1;
     }
-    const int i = (y - f.pY) / f.pRow + (f.page == SIDE_LAUNCHER ? f.rScroll : 0); // (My Themes scrolls)
+    const bool dexList = f.page == SIDE_HUB && !Mover().open && HubMode() == 4; // (the Pokédex's regions scroll too)
+    const int k = (y - f.pY) / f.pRow;
+    if (dexList && k >= f.rVis) return -1;
+    const int i = k + (f.page == SIDE_LAUNCHER || dexList ? f.rScroll : 0); // (My Themes scrolls)
     return i < PageRows(f.page) ? i : -1;
 }
 inline int RomRowAt(int x, int y)

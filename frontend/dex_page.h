@@ -249,14 +249,21 @@ inline void DrawDexPage(Canvas& c, bool solid, float u, int L, int R, int top, i
     F.pact = -1;
     const bool stk = PhoneLook() && c.h > c.w;
     const int gap = (int)(18 * u), pad = (int)(14 * u);
-    const int rowH = (int)((stk ? 40 : 50) * u), rg = (int)((stk ? 5 : 7) * u);
     const int lw = stk ? R - L : std::max((int)(280 * u), (int)((R - L - gap) * 0.32f));
-    const int lh = stk ? std::min(bottom - top, 2 * pad + n * (rowH + rg) - rg) : bottom - top;
+    // (Rows sized to the panel: nine fill it, as the regions up to Alola did; past nine the list scrolls, with the
+    // ROMs list's bar, so a new region or a hack's own row needs nothing here. Upright on a phone, at most 45%.)
+    const int availH = stk ? (int)((bottom - top) * 0.45f) : bottom - top;
+    const int step = std::max((int)(40 * u), std::min((int)(62 * u), (availH - 2 * pad) / 9));
+    const int rg = std::max(2, step / 8), rowH = step - rg;
+    const int vis = std::max(1, (availH - 2 * pad + rg) / step);
+    const int lh = stk ? std::min(availH, 2 * pad + std::min(n, vis) * step - rg) : availH;
+    if (!F.freeScroll) { if (F.prow < F.rScroll) F.rScroll = F.prow; if (F.prow >= F.rScroll + vis) F.rScroll = F.prow - vis + 1; } // (as the ROMs list: a finger's scroll stays put)
+    F.rScroll = std::max(0, std::min(F.rScroll, std::max(0, n - vis)));
     Menu::FrostBox(c, solid, L, top, lw, lh, 18 * u);
-    F.pX = L + pad; F.pY = top + pad; F.pW = lw - 2 * pad; F.pRow = rowH + rg; F.rVis = n; F.rScroll = 0; F.aW = 0;
-    for (int i = 0; i < n; i++)
+    F.pX = L + pad; F.pY = top + pad; F.pW = lw - 2 * pad; F.pRow = step; F.rVis = vis; F.aW = 0;
+    for (int i = F.rScroll; i < n && i < F.rScroll + vis; i++)
     {
-        const int rx = L + pad, ry = top + pad + i * (rowH + rg), rww = lw - 2 * pad, mid = ry + rowH / 2;
+        const int rx = L + pad, ry = top + pad + (i - F.rScroll) * step, rww = lw - 2 * pad, mid = ry + rowH / 2;
         if (i == F.prow)
         {
             if (F.side < 0) Glass::Glow(c, rx, ry, rww, rowH, 14 * u, u);
@@ -271,6 +278,13 @@ inline void DrawDexPage(Canvas& c, bool solid, float u, int L, int R, int top, i
         const int chipW = GW(st, 12 * u, true) + (int)(20 * u), chipX = rx + rww - (int)(14 * u) - chipW;
         Glass::Round(c, chipX, mid - (int)(11 * u), chipW, (int)(22 * u), 11 * u, 0x24FFFFFFu);
         GT(c, chipX + (int)(10 * u), mid, st, 12 * u, caught == total ? green : text, true);
+    }
+    if (n > vis) // (the ROMs list's bar)
+    {
+        const int tx = L + lw - (int)(7 * u), ty = top + (int)(16 * u), th = lh - (int)(32 * u);
+        Glass::Round(c, tx, ty, (int)(3 * u), th, 1.5f * u, 0x26FFFFFFu);
+        const int thumbH = std::max((int)(24 * u), th * vis / n), thumbY = ty + (th - thumbH) * F.rScroll / std::max(1, n - vis);
+        Glass::Round(c, tx, thumbY, (int)(3 * u), thumbH, 1.5f * u, 0xCCFFFFFFu);
     }
     // The chosen region: its Pokémon, and how far along it is.
     const int dx = stk ? L : L + lw + gap, dTop = stk ? top + lh + gap : top, dw = stk ? R - L : R - dx, dh = bottom - dTop;
