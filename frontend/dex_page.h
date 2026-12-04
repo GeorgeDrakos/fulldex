@@ -20,7 +20,7 @@ inline const std::vector<DexRegion>& DexRegions()
         { "National", 1, 0 }, // (last: the highest any save knows)
         { "Kanto", 1, 151 }, { "Johto", 152, 251 }, { "Hoenn", 252, 386 }, { "Sinnoh", 387, 493 },
         { "Unova", 494, 649 }, { "Kalos", 650, 721 }, { "Alola", 722, 809 },
-        { "Galar", 810, 898 }, { "Hisui", 899, 905 },
+        { "Galar", 810, 898 }, { "Hisui", 899, 905 }, { "Paldea", 906, 1025 },
     };
     return r;
 }
@@ -32,6 +32,7 @@ struct CombinedDex
     std::vector<uint8_t> seen, caught; // by National Pokédex number
     std::vector<std::string> games;    // the games counted
     std::vector<std::string> skipped;  // and those left out (a hack, or a save that can't be read)
+    std::vector<std::string> hackRoms; // (the hacks read: their pictures stand in for icons no DS or 3DS game has)
     uint32_t checkedAt = 0;
 };
 // A GBA hack's Pokédex from its .sav, when FullDex knows where the hack keeps it (Unbound, Radical Red:
@@ -97,10 +98,16 @@ inline bool Section1(const std::vector<uint8_t>& sav, std::vector<uint8_t>& out)
     return found;
 }
 // Seen and caught by National Pokédex number, as the Companion reads them (bit n-1, the lowest first).
-inline bool Read(const std::string& rom, const std::string& save, std::vector<uint8_t>& seen, std::vector<uint8_t>& caught, int& max, int& any)
+// why: what stopped it, for game.log, when it gives up.
+inline bool Read(const std::string& rom, const std::string& save, std::vector<uint8_t>& seen, std::vector<uint8_t>& caught, int& max, int& any, std::string& why)
 {
     const ::GbaCompanion::Config* c = Layout(rom);
-    if (!c) return false;
+    if (!c)
+    {
+        const std::string sha = RomSha1(rom);
+        why = sha.empty() ? "its ROM couldn't be read" : "FullDex doesn't know where this version keeps its Pokedex (SHA-1 " + sha.substr(0, 12) + "...)";
+        return false;
+    }
     std::vector<uint8_t> sav;
     if (FILE* f = fopen(save.c_str(), "rb"))
     {
@@ -108,9 +115,11 @@ inline bool Read(const std::string& rom, const std::string& save, std::vector<ui
         while ((got = fread(buf, 1, sizeof buf, f)) > 0) sav.insert(sav.end(), buf, buf + got);
         fclose(f);
     }
+    if (sav.empty()) { why = "its save couldn't be read"; return false; }
     std::vector<uint8_t> s1;
-    if (!Section1(sav, s1)) return false;
-    if ((size_t)std::max(c->dexSeenOff, c->dexCaughtOff) + c->dexBytes > s1.size()) return false; // (past section 1: not read here)
+    if (!Section1(sav, s1)) { why = "its save's layout wasn't recognised"; return false; }
+    if ((size_t)std::max(c->dexSeenOff, c->dexCaughtOff) + c->dexBytes > s1.size()) // (past section 1: not read here)
+    { why = "this version keeps its Pokedex where FullDex doesn't read it from a save"; return false; }
     max = std::min({ c->national, c->dexBytes * 8, 1025, (int)seen.size() - 1 });
     any = 0;
     for (int n = 1; n <= max; n++)
@@ -121,6 +130,50 @@ inline bool Read(const std::string& rom, const std::string& save, std::vector<ui
         else if (saw) { seen[n] = 1; any++; }
     }
     return true;
+}
+// A Pokémon's picture from a hack's own ROM, as an icon: for those no DS or 3DS game of the player's has
+// (Galar, Hisui, Paldea). Its 64 x 64 battle picture, trimmed to what is drawn and fitted to 32 x 32. The
+// ROM is read once and kept (GbaDex reads it in place).
+struct HackRom { ::GbaDex::Bytes bytes; ::GbaDex::Data data; };
+inline bool HackIcon(const std::vector<std::string>& roms, int dex, std::vector<uint32_t>& out)
+{
+    static std::map<std::string, std::unique_ptr<HackRom>> loaded;
+    for (const std::string& rom : roms)
+    {
+        auto it = loaded.find(rom);
+        if (it == loaded.end())
+        {
+            auto h = std::make_unique<HackRom>();
+            if (FILE* f = fopen(rom.c_str(), "rb"))
+            {
+                uint8_t buf[1 << 16]; size_t got;
+                while ((got = fread(buf, 1, sizeof buf, f)) > 0) h->bytes.insert(h->bytes.end(), buf, buf + got);
+                fclose(f);
+            }
+            if (!h->bytes.empty()) { h->data.rom = &h->bytes; h->data.Load(h->bytes); }
+            fprintf(stderr, "[dex] icons from %s: %d pictures\n", rom.c_str(), h->data.pictureCount);
+            it = loaded.emplace(rom, std::move(h)).first;
+        }
+        if (it->second->bytes.empty()) continue;
+        const ::GbaDex::Data& d = it->second->data;
+        const int sp = d.Species(dex);
+        if (sp <= 0) continue;
+        const ::GbaDex::Picture p = d.Front(sp, false);
+        if (!p.Ready()) continue;
+        int x0 = p.width, y0 = p.height, x1 = -1, y1 = -1; // (what is drawn)
+        for (int y = 0; y < p.height; y++)
+            for (int x = 0; x < p.width; x++)
+                if (p.pixels[(size_t)y * p.width + x] >> 24) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+        if (x1 < 0) continue;
+        const int w = x1 - x0 + 1, h = y1 - y0 + 1, s = std::max(w, h), fit = std::min(s, 30);
+        const int sw = std::max(1, w * fit / s), sh = std::max(1, h * fit / s), ox = (32 - sw) / 2, oy = (32 - sh) / 2;
+        out.assign(32 * 32, 0);
+        for (int j = 0; j < sh; j++)
+            for (int i = 0; i < sw; i++)
+                out[(size_t)(oy + j) * 32 + ox + i] = p.pixels[(size_t)(y0 + j * s / fit) * p.width + x0 + i * s / fit];
+        return true;
+    }
+    return false;
 }
 }
 inline CombinedDex& DexNow()
@@ -143,8 +196,9 @@ inline CombinedDex& DexNow()
     if (key == d.key && !d.key.empty()) return d;
     d.key = key;
     d.maxSpecies = 0;
-    d.seen.assign(1024, 0);
-    d.caught.assign(1024, 0);
+    d.seen.assign(1026, 0);   // (#1 to #1025: Radical Red's Pokédex reaches Pecharunt)
+    d.caught.assign(1026, 0);
+    d.hackRoms.clear();
     d.games.clear();
     d.skipped.clear();
     const std::vector<HubGame> hubGames = HubGames(); // (a hack's ROM, for its SHA-1)
@@ -153,16 +207,19 @@ inline CombinedDex& DexNow()
         const std::string name = g.name.substr(0, g.name.find("  \xC2\xB7  "));
         if (g.hack)
         {
-            std::string rom;
-            for (const HubGame& h : hubGames) if (h.path == g.path && h.g && h.g->platform == GBA) rom = h.g->rom;
+            std::string rom, why = "its ROM wasn't found";
+            for (const HubGame& h : hubGames)
+                if (h.path == g.path && h.g) { if (h.g->platform == GBA) rom = h.g->rom; else why = "only GBA hacks' Pokedexes are read"; }
             int max = 0, any = 0;
-            if (!rom.empty() && HackDex::Read(rom, g.path, d.seen, d.caught, max, any))
+            if (!rom.empty() && HackDex::Read(rom, g.path, d.seen, d.caught, max, any, why))
             {
                 d.maxSpecies = std::max(d.maxSpecies, max);
                 d.games.push_back(name);
+                d.hackRoms.push_back(rom);
                 fprintf(stderr, "[dex] %s (a ROM hack): %d of %d in its Pokedex\n", name.c_str(), any, max);
                 continue;
             }
+            fprintf(stderr, "[dex] %s (a ROM hack) left out: %s\n", name.c_str(), why.c_str());
             d.skipped.push_back(name + " (a ROM hack)");
             continue;
         }
@@ -201,13 +258,17 @@ inline void DexCount(const CombinedDex& d, const DexRegion& r, int& seen, int& c
     for (int sp = r.first; sp <= r.last && sp < (int)d.seen.size(); sp++) { seen += d.seen[sp]; caught += d.caught[sp]; }
 }
 // Each Pokémon's icon, as Move Pokémon shows it, kept once made (empty: none in the ROM found).
+// (Made again when the hacks read change, so a dot becomes a picture once a hack's save is read.)
 inline const std::vector<uint32_t>& DexIcon(int species)
 {
     static std::map<int, std::vector<uint32_t>> cache;
+    static std::vector<std::string> cacheRoms;
+    const std::vector<std::string>& roms = DexNow().hackRoms;
+    if (roms != cacheRoms) { cache.clear(); cacheRoms = roms; }
     auto it = cache.find(species);
     if (it != cache.end()) return it->second;
     std::vector<uint32_t> ic;
-    if (!MonIcon(species, false, ic)) ic.clear();
+    if (!MonIcon(species, false, ic) && !HackDex::HackIcon(roms, species, ic)) ic.clear();
     return cache.emplace(species, std::move(ic)).first->second;
 }
 // An icon as caught (as it is), seen (darker) or neither (a faint shape).
