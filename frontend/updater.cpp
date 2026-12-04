@@ -28,6 +28,9 @@
 #ifndef SSR_BUILT_AT
 #define SSR_BUILT_AT 0
 #endif
+#ifndef SSR_FORK_BASE
+#define SSR_FORK_BASE ""
+#endif
 
 namespace Achievements
 {
@@ -484,7 +487,11 @@ void RunCheck(bool quiet)
     std::string sha;
     long long time = 0;
     Installed(sha,time);
-    const bool newer=IsNewerBuild(remoteBuild,(long long)SSR_BUILT_AT,digest,sha,r.updated,time);
+    // (A fork's build: newer is an official version past the one its code is based on, not a later build time, as
+    // the fork's own builds come after the official ones they leave out. With no tag known, the build time.)
+    const std::string forkBase = ForkBuild ? SSR_FORK_BASE : "";
+    const bool newer = !forkBase.empty() ? VersionAfter(r.tag, forkBase)
+                                         : IsNewerBuild(remoteBuild,(long long)SSR_BUILT_AT,digest,sha,r.updated,time);
     bool canInstall = false;
     const Kind kind = KindOf();
     if (newer && !digest.empty())
@@ -505,6 +512,7 @@ void RunCheck(bool quiet)
                          fs::is_directory(fs::u8path(g_programDir + "/data"), ec);
         }
     }
+    if (ForkBuild) canInstall = false; // (never installed over the fork's changes: told of, to merge)
     {
         std::lock_guard<std::mutex> l(S().lock);
         S().release = r;
@@ -512,11 +520,13 @@ void RunCheck(bool quiet)
         S().status.page = r.page;
         S().status.notes = r.notes;
         S().status.canInstall = canInstall;
+        S().status.baseTag = forkBase;
+        S().status.availableTag = r.tag;
         S().status.currentBuild = (long long)SSR_BUILT_AT;
         S().status.availableBuild = remoteBuild > 0 ? remoteBuild : r.updated;
     }
     if (!newer) Set(State::UpToDate, "UP TO DATE");
-    else Set(State::Available, canInstall ? "NEW VERSION: INSTALL" : "NEW VERSION: OPEN PAGE");
+    else Set(State::Available, canInstall ? "NEW VERSION: INSTALL" : ForkBuild ? "NEW OFFICIAL VERSION: MERGE IT" : "NEW VERSION: OPEN PAGE");
 }
 
 #if !defined(_WIN32) && !defined(__SWITCH__)

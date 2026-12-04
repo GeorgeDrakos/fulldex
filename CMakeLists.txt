@@ -360,6 +360,18 @@ else()
         target_sources(ssrecomp PRIVATE frontend/updater.cpp)
         set_source_files_properties(frontend/updater.cpp PROPERTIES COMPILE_DEFINITIONS "SSR_BUILT_AT=${SSR_BUILT_AT}")
         target_compile_definitions(ssrecomp PRIVATE SSR_UPDATER)
+        # A fork's build (SSR_FORK_BUILD=ON): it tells of a newer official release, by the official version its code is
+        # based on (the newest v-tag in its history), and never installs one over its own changes.
+        option(SSR_FORK_BUILD "A fork's build: tell of official releases, never install them" OFF)
+        if(SSR_FORK_BUILD)
+            execute_process(COMMAND git describe --tags --abbrev=0 --match "v[0-9]*"
+                            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                            OUTPUT_VARIABLE SSR_FORK_BASE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            message(STATUS "Fork build, based on ${SSR_FORK_BASE}")
+            set_source_files_properties(frontend/updater.cpp PROPERTIES COMPILE_DEFINITIONS
+                "SSR_BUILT_AT=${SSR_BUILT_AT};SSR_FORK_BASE=\"${SSR_FORK_BASE}\"")
+            target_compile_definitions(ssrecomp PRIVATE SSR_FORK_BUILD)
+        endif()
     endif()
     if(UNIX AND NOT APPLE AND SSR_PC_ALL_GAMES)
         # The Linux download carries its own SDL2 beside the program (tools/pc/build_all.sh),

@@ -136,6 +136,8 @@ COMMON=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DSSR_JIT=ON -DSSR_PC_ALL_GAMES=ON -
 # relay and the Google sign-in client for cloud saves (a file of two lines; never in the repository).
 ONLINE=()
 [ "${SSR_POKEMON_HUB:-}" = ON ] && ONLINE+=(-DSSR_POKEMON_HUB=ON)
+# (A fork's build: told of official releases, never given them. OFF said too, as CMake remembers it.)
+if [ "${SSR_FORK_BUILD:-}" = ON ]; then ONLINE+=(-DSSR_FORK_BUILD=ON); else ONLINE+=(-DSSR_FORK_BUILD=OFF); fi
 [ -n "${FULLDEX_RELAY_URL:-}" ] && ONLINE+=(-DFULLDEX_RELAY_URL="$FULLDEX_RELAY_URL")
 [ -n "${FULLDEX_GOOGLE_CLIENT_FILE:-}" ] && ONLINE+=(-DFULLDEX_GOOGLE_CLIENT_FILE="$FULLDEX_GOOGLE_CLIENT_FILE")
 COMMON+=(${ONLINE[@]+"${ONLINE[@]}"})
